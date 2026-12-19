@@ -33,18 +33,36 @@ jobs:
           echo "PROJECT_DIR=$PROJ" >> "$GITHUB_ENV"
           echo "Project folder: $PROJ"
 
-      - name: Make the game lighter for weak phones
+      - name: Tune the game (full map, smart quality levels)
         run: |
-          sed -i 's/^@export var lobby_bots := 20/@export var lobby_bots := 4/; s/^@export var match_bots := 30/@export var match_bots := 8/' "$PROJECT_DIR/scripts/match/map.gd"
-          grep -n "lobby_bots :=\|match_bots :=" "$PROJECT_DIR/scripts/match/map.gd" || true
-          M="$PROJECT_DIR/maps/rank_map.glb"
-          npm install gltfpack >/dev/null 2>&1 || true
-          if npx gltfpack -i "$M" -o "$RUNNER_TEMP/map_small.glb" -si 0.4 -noq -kn -km -ke; then
-            cp "$RUNNER_TEMP/map_small.glb" "$M"
-            ls -lh "$M"
-          else
-            echo "gltfpack failed - keeping the original map"
-          fi
+          cd "$PROJECT_DIR"
+          # keep the FULL map. Nothing is cut or simplified.
+
+          # OpenGL renderer: runs on every phone, 32-bit and 64-bit
+          sed -i '/^renderer\/rendering_method/d' project.godot
+          sed -i '/^\[rendering\]/a renderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"' project.godot
+
+          # fewer bots (they cost CPU)
+          sed -i -E 's/^(@export var lobby_bots := )[0-9]+/\14/; s/^(@export var match_bots := )[0-9]+/\110/' scripts/match/map.gd
+
+          # quality levels: SMOOTH = distant parts of the map switch to light models automatically (still all visible)
+          S=scripts/core/game_settings.gd
+          sed -i 's/{"scale": 0.6, "msaa": 0, "shadow": false, "vis": 130.0}/{"scale": 0.6, "msaa": 0, "shadow": false, "vis": 160.0, "lod": 12.0}/' $S
+          sed -i 's/{"scale": 0.7, "msaa": 0, "shadow": false, "vis": 200.0}/{"scale": 0.75, "msaa": 0, "shadow": false, "vis": 260.0, "lod": 6.0}/' $S
+          sed -i 's/{"scale": 0.9, "msaa": 0, "shadow": true, "vis": 350.0}/{"scale": 1.0, "msaa": 0, "shadow": true, "vis": 0.0, "lod": 2.0}/' $S
+          sed -i 's/{"scale": 1.0, "msaa": 1, "shadow": true, "vis": 0.0}/{"scale": 1.0, "msaa": 1, "shadow": true, "vis": 0.0, "lod": 0.5}/' $S
+          sed -i 's/^var quality := 1/var quality := 0/; s/cf.get_value("gfx", "quality", 1)/cf.get_value("gfx", "quality", 0)/' $S
+          sed -i 's/^\tvp.msaa_3d = int(q\["msaa"\])/\tvp.msaa_3d = int(q["msaa"])\n\tvp.mesh_lod_threshold = float(q["lod"])/' scripts/match/map.gd
+
+          # no MSAA on minimap / lobby / hero select (invisible quality, real cost)
+          sed -i 's/Viewport.MSAA_2X/Viewport.MSAA_DISABLED/' scripts/match/minimap.gd scripts/lobby/hero_select.gd
+          sed -i 's/^msaa_3d = 2/msaa_3d = 0/' scenes/lobby.tscn
+
+          echo "---- check ----"
+          grep -n "rendering_method" project.godot
+          grep -n "lobby_bots :=\|match_bots :=" scripts/match/map.gd
+          grep -n "\"lod\"\|quality :=" $S
+          grep -n "mesh_lod_threshold" scripts/match/map.gd
 
       - name: Install Godot + export templates
         run: |
